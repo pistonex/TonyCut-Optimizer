@@ -86,4 +86,5 @@ export interface Template {
   date: number;
   items: CutItem[];
   stock: StockItem[];
+  units?: Settings['units'];
 }

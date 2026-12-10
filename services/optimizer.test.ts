@@ -78,6 +78,102 @@ describe('optimizeCuts', () => {
     expect(placed.h).toBe(20);
   });
 
+  it('aligns a grain-constrained piece with stock whose grain runs along the short side', () => {
+    const items: CutItem[] = [
+      { id: 'c1', name: 'Veta corta', length: 60, width: 20, quantity: 1, material: 'melamina', grain: true, edges: { top: false, right: false, bottom: false, left: false } },
+    ];
+    const stock: StockItem[] = [
+      { id: 's1', name: 'Tablero', length: 80, width: 65, quantity: 1, material: 'melamina', grainDirection: 'short' },
+    ];
+    const result = optimizeCuts(items, stock, { ...defaultSettings, stockMargin: 0, bladeThickness: 0 });
+
+    expect(result.unplacedItems).toHaveLength(0);
+    expect(result.usedStock[0].placedItems[0]).toMatchObject({ rotated: true, w: 20, h: 60 });
+  });
+
+  it('aligns long-side grain correctly when stock length and width are entered reversed', () => {
+    const items: CutItem[] = [
+      { id: 'c1', name: 'Veta', length: 60, width: 20, quantity: 1, material: 'melamina', grain: true, edges: { top: false, right: false, bottom: false, left: false } },
+    ];
+    const stock: StockItem[] = [
+      { id: 's1', name: 'Tablero', length: 65, width: 80, quantity: 1, material: 'melamina', grainDirection: 'long' },
+    ];
+    const result = optimizeCuts(items, stock, { ...defaultSettings, stockMargin: 0, bladeThickness: 0 });
+
+    expect(result.unplacedItems).toHaveLength(0);
+    expect(result.usedStock[0].placedItems[0]).toMatchObject({ rotated: true, w: 20, h: 60 });
+  });
+
+  it('allows rotation for grain-constrained pieces when stock has no grain direction', () => {
+    const items: CutItem[] = [
+      { id: 'c1', name: 'Panel', length: 60, width: 20, quantity: 1, material: 'melamina', grain: true, edges: { top: false, right: false, bottom: false, left: false } },
+    ];
+    const stock: StockItem[] = [
+      { id: 's1', name: 'Tablero', length: 25, width: 65, quantity: 1, material: 'melamina', grainDirection: 'none' },
+    ];
+    const result = optimizeCuts(items, stock, { ...defaultSettings, stockMargin: 0, bladeThickness: 0 });
+
+    expect(result.unplacedItems).toHaveLength(0);
+    expect(result.usedStock[0].placedItems[0]).toMatchObject({ rotated: true, w: 20, h: 60 });
+  });
+
+  it('does not place a piece on stock of a different material', () => {
+    const items: CutItem[] = [
+      { id: 'c1', name: 'MDF', length: 40, width: 30, quantity: 1, material: 'MDF', grain: false, edges: { top: false, right: false, bottom: false, left: false } },
+    ];
+    const stock: StockItem[] = [
+      { id: 's1', name: 'Melamina', length: 100, width: 80, quantity: 1, material: 'Melamina', grainDirection: 'long' },
+    ];
+    const result = optimizeCuts(items, stock, { ...defaultSettings, stockMargin: 0 });
+
+    expect(result.usedStock).toHaveLength(0);
+    expect(result.unplacedItems).toEqual([{ itemId: 'c1', name: 'MDF', quantity: 1 }]);
+  });
+
+  it('places pieces inside the configured margin on all four sides', () => {
+    const items: CutItem[] = [
+      { id: 'c1', name: 'Panel', length: 20, width: 10, quantity: 1, material: 'melamina', grain: false, edges: { top: false, right: false, bottom: false, left: false } },
+    ];
+    const stock: StockItem[] = [
+      { id: 's1', name: 'Tablero', length: 100, width: 80, quantity: 1, material: 'melamina', grainDirection: 'long' },
+    ];
+    const margin = 5;
+    const result = optimizeCuts(items, stock, { ...defaultSettings, stockMargin: margin, bladeThickness: 0 });
+    const placed = result.usedStock[0].placedItems[0];
+
+    expect(placed.x).toBeGreaterThanOrEqual(margin);
+    expect(placed.y).toBeGreaterThanOrEqual(margin);
+    expect(placed.x + placed.w).toBeLessThanOrEqual(100 - margin);
+    expect(placed.y + placed.h).toBeLessThanOrEqual(80 - margin);
+  });
+
+  it('does not round fractional board quantities up', () => {
+    const items: CutItem[] = [
+      { id: 'c1', name: 'Panel', length: 40, width: 40, quantity: 2, material: 'melamina', grain: false, edges: { top: false, right: false, bottom: false, left: false } },
+    ];
+    const stock: StockItem[] = [
+      { id: 's1', name: 'Tablero', length: 45, width: 45, quantity: 1.5, material: 'melamina', grainDirection: 'long' },
+    ];
+    const result = optimizeCuts(items, stock, { ...defaultSettings, stockMargin: 0, bladeThickness: 0 });
+
+    expect(result.stats.totalBoards).toBe(1);
+    expect(result.stats.totalCuts).toBe(1);
+    expect(result.unplacedItems).toEqual([{ itemId: 'c1', name: 'Panel', quantity: 1 }]);
+  });
+
+  it('uses the smallest compatible board that fits before consuming larger stock', () => {
+    const items: CutItem[] = [
+      { id: 'c1', name: 'Panel', length: 40, width: 40, quantity: 1, material: 'melamina', grain: false, edges: { top: false, right: false, bottom: false, left: false } },
+    ];
+    const stock: StockItem[] = [
+      { id: 'large', name: 'Grande', length: 100, width: 100, quantity: 1, material: 'melamina', grainDirection: 'long' },
+      { id: 'small', name: 'Chico', length: 50, width: 50, quantity: 1, material: 'melamina', grainDirection: 'long' },
+    ];
+    const result = optimizeCuts(items, stock, { ...defaultSettings, stockMargin: 0, bladeThickness: 0 });
+
+    expect(result.usedStock[0].stockId).toBe('small');
+  });
+
   it('handles edge banding deduction', () => {
     const items: CutItem[] = [
       { id: 'c1', name: 'Canteado', length: 50, width: 30, quantity: 1, material: 'melamina', grain: false, edges: { top: true, right: true, bottom: true, left: true } },
@@ -203,7 +299,11 @@ describe('optimizeCuts', () => {
     const qualitySettings: Settings = { ...defaultSettings, optimizePerformance: 'quality' };
     const speedResult = optimizeCuts(items, defaultStock, speedSettings);
     const qualityResult = optimizeCuts(items, defaultStock, qualitySettings);
-    // quality should be >= speed in efficiency
-    expect(qualityResult.stats.efficiency).toBeGreaterThanOrEqual(speedResult.stats.efficiency - 0.01);
+    const speedUnplaced = speedResult.unplacedItems.reduce((sum, item) => sum + item.quantity, 0);
+    const qualityUnplaced = qualityResult.unplacedItems.reduce((sum, item) => sum + item.quantity, 0);
+    expect(qualityUnplaced).toBeLessThanOrEqual(speedUnplaced);
+    if (qualityUnplaced === speedUnplaced) {
+      expect(qualityResult.stats.totalArea).toBeLessThanOrEqual(speedResult.stats.totalArea);
+    }
   });
 });

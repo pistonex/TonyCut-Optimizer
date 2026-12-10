@@ -16,6 +16,7 @@
 *   **Importación y Exportación:**
     *   Guarde sus proyectos localmente en formato `.json` para abrir y retomar el trabajo más adelante.
     *   Importación rápida de grandes volúmenes de piezas mediante la carga de archivos delimitados `.csv`.
+    *   El CSV admite columnas `Nombre,Largo,Ancho,Cantidad,Material`; `Material` es opcional y, si falta, se usa el único material disponible en el stock.
 *   **Exportación y Reportes:**
     *   Exportación de esquemas completos y resúmenes de corte de manera nativa al formato **PDF**.
     *   Sistema avanzado de impresión dual integrado al navegador (**Imprimir Esquema Completo** / **Imprimir Resumen de Cortes**).

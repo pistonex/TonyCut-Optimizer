@@ -34,7 +34,13 @@ type ItemToPlace = {
 
 type StockSlot = { w: number; h: number; ref: StockItem };
 
-function runPlacement(itemsToPlace: ItemToPlace[], pool: StockSlot[], bladeThickness: number) {
+const normalizeMaterial = (material?: string) => (material ?? '').trim().toLocaleLowerCase();
+const positiveInteger = (value: number) =>
+  Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+const nonNegativeFinite = (value: number) =>
+  Number.isFinite(value) ? Math.max(0, value) : 0;
+
+function runPlacement(itemsToPlace: ItemToPlace[], pool: StockSlot[], bladeThickness: number, stockMargin: number) {
   const usedStockList: UsedStock[] = [];
   let currentStockIndex = 0;
   let totalEdgeLength = 0;
@@ -44,7 +50,7 @@ function runPlacement(itemsToPlace: ItemToPlace[], pool: StockSlot[], bladeThick
     currentStockIndex++;
 
     const placedOnSheet: PlacedItem[] = [];
-    let freeRects: Rect[] = [{ x: 0, y: 0, w: stock.w, h: stock.h }];
+    let freeRects: Rect[] = [{ x: stockMargin, y: stockMargin, w: stock.w, h: stock.h }];
     const remainingItems: ItemToPlace[] = [];
 
     for (const item of itemsToPlace) {
@@ -58,7 +64,14 @@ function runPlacement(itemsToPlace: ItemToPlace[], pool: StockSlot[], bladeThick
       for (let i = 0; i < freeRects.length; i++) {
         const fr = freeRects[i];
 
-        if (fits(item.w, item.h, fr)) {
+        const stockGrainDirection = stock.ref.grainDirection ?? 'long';
+        const grainRunsAlongX = stockGrainDirection === 'none'
+          || (stockGrainDirection === 'long') === (stock.ref.length >= stock.ref.width);
+        const canUseEitherOrientation = !item.grain || stockGrainDirection === 'none';
+        const canPlaceUnrotated = canUseEitherOrientation || grainRunsAlongX;
+        const canPlaceRotated = canUseEitherOrientation || !grainRunsAlongX;
+
+        if (canPlaceUnrotated && fits(item.w, item.h, fr)) {
           const leftoverArea = (fr.w * fr.h) - item.area;
           const leftoverShortSide = Math.min(fr.w - item.w, fr.h - item.h);
           if (!bestPlacement || leftoverArea < bestPlacement.scoreArea ||
@@ -67,7 +80,7 @@ function runPlacement(itemsToPlace: ItemToPlace[], pool: StockSlot[], bladeThick
           }
         }
 
-        if (!item.grain && fits(item.h, item.w, fr)) {
+        if (canPlaceRotated && fits(item.h, item.w, fr)) {
           const leftoverArea = (fr.w * fr.h) - item.area;
           const leftoverShortSide = Math.min(fr.w - item.h, fr.h - item.w);
           if (!bestPlacement || leftoverArea < bestPlacement.scoreArea ||
@@ -180,19 +193,19 @@ function runPlacement(itemsToPlace: ItemToPlace[], pool: StockSlot[], bladeThick
   };
 }
 
-// Main Optimization Function
-export const optimizeCuts = (
+const optimizeMaterialGroup = (
   items: CutItem[],
   stocks: StockItem[],
-  settings: Settings
+  bladeThickness: number,
+  edgeThickness: number,
+  stockMargin: number,
+  optimizePerformance: Settings['optimizePerformance'],
 ): OptimizationResult => {
-
-  const { bladeThickness, stockMargin, edgeThickness } = settings;
-
   // Prepare Items
   const itemsToPlace: ItemToPlace[] = [];
   items.forEach(item => {
-    for (let i = 0; i < item.quantity; i++) {
+    const quantity = positiveInteger(item.quantity);
+    for (let i = 0; i < quantity; i++) {
       let cutLength = item.length;
       let cutWidth = item.width;
 
@@ -220,11 +233,18 @@ export const optimizeCuts = (
   // Prepare stock pool
   const pool: StockSlot[] = [];
   stocks.forEach(stock => {
-    for (let i = 0; i < stock.quantity; i++) {
-      pool.push({ w: stock.length - (stockMargin * 2), h: stock.width - (stockMargin * 2), ref: stock });
+    const quantity = positiveInteger(stock.quantity);
+    const usableWidth = stock.length - (stockMargin * 2);
+    const usableHeight = stock.width - (stockMargin * 2);
+    if (!Number.isFinite(usableWidth) || !Number.isFinite(usableHeight) || usableWidth <= 0 || usableHeight <= 0) return;
+    for (let i = 0; i < quantity; i++) {
+      pool.push({ w: usableWidth, h: usableHeight, ref: stock });
     }
   });
-  pool.sort((a, b) => (b.w * b.h) - (a.w * a.h));
+  const smallestFirst = [...pool].sort((a, b) => (a.w * a.h) - (b.w * b.h));
+  const stockOrders = optimizePerformance === 'quality'
+    ? [smallestFirst, [...smallestFirst].reverse()]
+    : [smallestFirst];
 
   const sortByArea = (a: ItemToPlace, b: ItemToPlace) => {
     if (b.area !== a.area) return b.area - a.area;
@@ -244,28 +264,75 @@ export const optimizeCuts = (
   };
 
   const candidates: OptimizationResult[] = [];
-  const sortOrders = settings.optimizePerformance === 'quality'
+  const sortOrders = optimizePerformance === 'quality'
     ? [sortByArea, sortByLongestSide, sortByPerimeter]
     : [sortByArea];
 
   for (const sortFn of sortOrders) {
     const sorted = [...itemsToPlace].sort(sortFn);
-    candidates.push(runPlacement(sorted, pool, bladeThickness));
+    for (const stockOrder of stockOrders) {
+      candidates.push(runPlacement(sorted, stockOrder, bladeThickness, stockMargin));
+    }
   }
 
-  // Pick the best result: higher efficiency, fewer boards, fewer unplaced items
+  // Prefer fulfilling demand, then consuming less stock area, then fewer boards and better yield.
   candidates.sort((a, b) => {
-    const aPlaced = a.stats.totalCuts;
-    const bPlaced = b.stats.totalCuts;
     const aUnplaced = a.unplacedItems.reduce((s, i) => s + i.quantity, 0);
     const bUnplaced = b.unplacedItems.reduce((s, i) => s + i.quantity, 0);
-    // 1. Fewer unplaced items
     if (aUnplaced !== bUnplaced) return aUnplaced - bUnplaced;
-    // 2. Higher efficiency (tighter packing)
-    if (Math.abs(a.stats.efficiency - b.stats.efficiency) > 0.001) return b.stats.efficiency - a.stats.efficiency;
-    // 3. Fewer boards
-    return a.stats.totalBoards - b.stats.totalBoards;
+    if (Math.abs(a.stats.totalArea - b.stats.totalArea) > 0.001) return a.stats.totalArea - b.stats.totalArea;
+    if (a.stats.totalBoards !== b.stats.totalBoards) return a.stats.totalBoards - b.stats.totalBoards;
+    return b.stats.efficiency - a.stats.efficiency;
   });
 
-  return candidates[0];
+  return candidates[0] ?? {
+    usedStock: [],
+    unplacedItems: [],
+    stats: { totalArea: 0, usedArea: 0, wasteArea: 0, efficiency: 0, totalBoards: 0, totalCuts: 0, totalEdgeLength: 0 },
+  };
+};
+
+// Main Optimization Function
+export const optimizeCuts = (
+  items: CutItem[],
+  stocks: StockItem[],
+  settings: Settings
+): OptimizationResult => {
+  const bladeThickness = nonNegativeFinite(settings.bladeThickness);
+  const edgeThickness = nonNegativeFinite(settings.edgeThickness);
+  const stockMargin = nonNegativeFinite(settings.stockMargin);
+  const materialKeys = [...new Set(items.map(item => normalizeMaterial(item.material)))];
+  const results = materialKeys.map(material => optimizeMaterialGroup(
+    items.filter(item => normalizeMaterial(item.material) === material),
+    stocks.filter(stock => normalizeMaterial(stock.material) === material),
+    bladeThickness,
+    edgeThickness,
+    stockMargin,
+    settings.optimizePerformance,
+  ));
+
+  const usedStock = results.flatMap(result => result.usedStock);
+  const unplacedById = new Map<string, { itemId: string; name: string; quantity: number }>();
+  results.flatMap(result => result.unplacedItems).forEach(item => {
+    const current = unplacedById.get(item.itemId);
+    if (current) current.quantity += item.quantity;
+    else unplacedById.set(item.itemId, { ...item });
+  });
+
+  const totalArea = results.reduce((sum, result) => sum + result.stats.totalArea, 0);
+  const usedArea = results.reduce((sum, result) => sum + result.stats.usedArea, 0);
+
+  return {
+    usedStock,
+    unplacedItems: [...unplacedById.values()],
+    stats: {
+      totalArea,
+      usedArea,
+      wasteArea: totalArea - usedArea,
+      efficiency: totalArea > 0 ? usedArea / totalArea : 0,
+      totalBoards: usedStock.length,
+      totalCuts: usedStock.reduce((sum, board) => sum + board.placedItems.length, 0),
+      totalEdgeLength: results.reduce((sum, result) => sum + result.stats.totalEdgeLength, 0),
+    },
+  };
 };

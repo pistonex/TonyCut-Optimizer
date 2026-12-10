@@ -4,6 +4,8 @@ import { CutItem, StockItem, Settings, OptimizationResult, Template } from './ty
 import { optimizeCuts } from './services/optimizer';
 import { InputForms } from './components/InputForms';
 import { Visualizer, VisualizerHandle } from './components/Visualizer';
+import { convertProjectMeasurements } from './services/units';
+import { parseCutItemsCSV } from './services/csvImport';
 
 const defaultItems: CutItem[] = [
   { id: '1', name: 'Puerta', length: 120, width: 60, quantity: 2, material: 'Melamina Blanca', grain: true, edges: { top: true, bottom: true, left: true, right: true } },
@@ -51,6 +53,14 @@ const App: React.FC = () => {
   useEffect(() => { localStorage.setItem('tonycut_templates', JSON.stringify(templates)); }, [templates]);
 
   const handleOptimize = useCallback(() => { setIsOptimizing(true); setTimeout(() => { const res = optimizeCuts(items, stock, settings); setResult(res); setIsOptimizing(false); }, 100); }, [items, stock, settings]);
+  const handleUnitsChange = (units: Settings['units']) => {
+    if (units === settings.units) return;
+    const converted = convertProjectMeasurements(items, stock, settings, units);
+    setItems(converted.items);
+    setStock(converted.stock);
+    setSettings(converted.settings);
+    if (result) setResult(optimizeCuts(converted.items, converted.stock, converted.settings));
+  };
   const handleConfirmNewProject = () => { setItems([]); setStock(defaultStock); setResult(null); setShowConfirmNew(false); };
 
   const handleSaveProjectJSON = async () => {
@@ -75,16 +85,26 @@ const App: React.FC = () => {
   };
 
   const triggerPDFExport = () => { setIsFileMenuOpen(false); if (visualizerRef.current) { visualizerRef.current.handleDownloadPDF(); } else { alert("Calcula primero."); } };
-  const handleSaveTemplate = () => { if (!newTemplateName.trim()) return; setTemplates(prev => [{ id: Date.now().toString(), name: newTemplateName, date: Date.now(), items: [...items], stock: [...stock] }, ...prev]); setNewTemplateName(''); };
-  const handleLoadTemplate = (t: Template) => { setItems(t.items); setStock(t.stock); setShowTemplates(false); setResult(null); };
+  const handleSaveTemplate = () => { if (!newTemplateName.trim()) return; setTemplates(prev => [{ id: Date.now().toString(), name: newTemplateName, date: Date.now(), items: [...items], stock: [...stock], units: settings.units }, ...prev]); setNewTemplateName(''); };
+  const handleLoadTemplate = (t: Template) => {
+    const converted = t.units
+      ? convertProjectMeasurements(t.items, t.stock, { ...settings, units: t.units }, settings.units)
+      : { items: t.items, stock: t.stock };
+    setItems(converted.items);
+    setStock(converted.stock);
+    setShowTemplates(false);
+    setResult(null);
+  };
   const handleDeleteTemplate = (id: string) => { setTemplates(prev => prev.filter(t => t.id !== id)); };
   const handleCSVImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = (evt) => {
-      const lines = (evt.target?.result as string).split('\n');
-      const newItems: CutItem[] = [];
-      lines.forEach((line, i) => { if (i === 0) return; const cols = line.split(','); if (cols.length >= 3) newItems.push({ id: Math.random().toString(36), name: cols[0] || 'Pieza', length: parseFloat(cols[1]) || 0, width: parseFloat(cols[2]) || 0, quantity: parseInt(cols[3]) || 1, material: 'Importado', grain: false, edges: { top: false, right: false, bottom: false, left: false } }); });
+      const availableMaterials: string[] = Array.from(new Set<string>(
+        stock.map(sheet => sheet.material.trim()).filter(material => material.length > 0)
+      ));
+      const defaultMaterial = availableMaterials.length === 1 ? availableMaterials[0] : 'Importado';
+      const newItems = parseCutItemsCSV(evt.target?.result as string, defaultMaterial);
       setItems(prev => [...prev, ...newItems]);
     }; reader.readAsText(file);
   };
@@ -137,11 +157,11 @@ const App: React.FC = () => {
       </nav>
 
       <div className="flex flex-1 overflow-hidden relative">
-        <div className="w-[450px] shrink-0 h-full border-r border-slate-300 dark:border-slate-800 flex flex-col z-20 shadow-xl bg-white dark:bg-slate-900 input-panel"><InputForms items={items} setItems={setItems} stock={stock} setStock={setStock} onImportCSV={handleCSVImport} /></div>
+        <div className="w-[450px] shrink-0 h-full border-r border-slate-300 dark:border-slate-800 flex flex-col z-20 shadow-xl bg-white dark:bg-slate-900 input-panel"><InputForms items={items} setItems={setItems} stock={stock} setStock={setStock} units={settings.units} onImportCSV={handleCSVImport} /></div>
         <div className="flex-1 h-full relative z-0 bg-slate-200/50 dark:bg-black/20 flex flex-col">
           <div className="h-8 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 flex items-center text-xs text-slate-500 no-print-ui"><span>Proyecto actual</span><ChevronRight size={12} className="mx-2" /><span className="font-semibold text-slate-800 dark:text-slate-200">Visualización</span></div>
-          <div className="flex-1 relative overflow-hidden" id="visualizer-container">
-            {result ? (<Visualizer ref={visualizerRef} usedStock={result.usedStock} settings={settings} boardOrientation={boardOrientation} />) : (<div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-4"><div className="w-24 h-24 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-lg flex items-center justify-center"><LayoutTemplate size={40} className="opacity-20" /></div><p className="text-sm">Configura y presiona <strong className="text-blue-600 font-bold">Calcular</strong></p></div>)}
+          <div className="flex-1 relative overflow-hidden" id="visualizer-viewport">
+              {result ? (<Visualizer ref={visualizerRef} usedStock={result.usedStock} unplacedItems={result.unplacedItems} settings={settings} boardOrientation={boardOrientation} />) : (<div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-4"><div className="w-24 h-24 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-lg flex items-center justify-center"><LayoutTemplate size={40} className="opacity-20" /></div><p className="text-sm">Configura y presiona <strong className="text-blue-600 font-bold">Calcular</strong></p></div>)}
           </div>
         </div>
         <div id="summary-panel" className="w-[320px] shrink-0 h-full border-l border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col overflow-y-auto print:visible">
@@ -149,6 +169,13 @@ const App: React.FC = () => {
             <div className="bg-slate-200 dark:bg-slate-800 px-3 py-2 flex justify-between items-center cursor-pointer select-none border-b border-slate-300 dark:border-slate-700" onClick={() => setExpandStats(!expandStats)}><h3 className="font-bold text-xs uppercase text-slate-700 dark:text-slate-300 flex items-center gap-2">Estadísticas Globales</h3>{expandStats ? <ChevronDown size={14} className="text-slate-500" /> : <ChevronRight size={14} className="text-slate-500" />}</div>
             {expandStats && (<div className="p-0 bg-white dark:bg-slate-900">{result ? (<table className="w-full text-xs text-left"><tbody><tr className="border-b border-slate-100 dark:border-slate-800"><td className="py-2 px-3 text-slate-500 font-medium">Hojas utilizadas</td><td className="py-2 px-3 text-right font-mono text-slate-800 dark:text-slate-200">{result.stats.totalBoards}</td></tr><tr className="border-b border-slate-100 dark:border-slate-800"><td className="py-2 px-3 text-slate-500 font-medium">Área utilizada</td><td className="py-2 px-3 text-right font-mono text-emerald-600">{result.stats.totalArea > 0 ? ((result.stats.usedArea / result.stats.totalArea) * 100).toFixed(1) : 0}%</td></tr><tr className="border-b border-slate-100 dark:border-slate-800"><td className="py-2 px-3 text-slate-500 font-medium">Área desperdiciada</td><td className="py-2 px-3 text-right font-mono text-red-500">{result.stats.totalArea > 0 ? ((result.stats.wasteArea / result.stats.totalArea) * 100).toFixed(1) : 0}%</td></tr><tr className="border-b border-slate-100 dark:border-slate-800"><td className="py-2 px-3 text-slate-500 font-medium">Cortes totales</td><td className="py-2 px-3 text-right font-mono text-slate-800 dark:text-slate-200">{result.stats.totalCuts}</td></tr></tbody></table>) : (<div className="p-4 text-center text-slate-400 text-xs italic">Sin datos</div>)}</div>)}
           </div>
+          {result?.unplacedItems.length ? (
+            <div className="mx-3 my-2 rounded border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-800 p-2 text-xs text-amber-800 dark:text-amber-300">
+              <strong>Piezas sin asignar</strong>
+              <p className="mt-1">Verificá que coincidan el material y las medidas de las placas.</p>
+              <ul className="list-disc pl-4">{result.unplacedItems.map(item => <li key={item.itemId}>{item.quantity} × {item.name}</li>)}</ul>
+            </div>
+          ) : null}
           <div className="flex-1 overflow-hidden flex flex-col">
             <div className="bg-slate-200 dark:bg-slate-800 px-3 py-2 flex justify-between items-center cursor-pointer select-none border-b border-slate-300 dark:border-slate-700">
               <h3 className="font-bold text-xs uppercase text-slate-700 dark:text-slate-300 flex items-center gap-2">Resumen de Cortes</h3>
@@ -169,7 +196,7 @@ const App: React.FC = () => {
           <div className="bg-white dark:bg-slate-900 w-[400px] rounded-lg shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
             <div className="p-3 border-b border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800 flex justify-between items-center"><h3 className="font-bold text-sm">Configuración</h3><button onClick={() => setShowSettings(false)} className="text-slate-500 hover:text-slate-800">✕</button></div>
             <div className="p-6 space-y-4 text-sm">
-              <div className="grid grid-cols-2 items-center"><label className="text-slate-600 dark:text-slate-400">Unidades</label><select value={settings.units} onChange={(e) => setSettings({ ...settings, units: e.target.value as any })} className="border rounded p-1.5 dark:bg-slate-800 dark:border-slate-700 w-full"><option value="mm">Milímetros (mm)</option><option value="cm">Centímetros (cm)</option><option value="inch">Pulgadas (in)</option></select></div>
+              <div className="grid grid-cols-2 items-center"><label className="text-slate-600 dark:text-slate-400">Unidades</label><select value={settings.units} onChange={(e) => handleUnitsChange(e.target.value as Settings['units'])} className="border rounded p-1.5 dark:bg-slate-800 dark:border-slate-700 w-full"><option value="mm">Milímetros (mm)</option><option value="cm">Centímetros (cm)</option><option value="inch">Pulgadas (in)</option></select></div>
               <div className="grid grid-cols-2 items-center"><label className="text-slate-600 dark:text-slate-400">Espesor de Sierra</label><div className="flex items-center"><input type="number" step="0.1" value={settings.bladeThickness} onChange={(e) => setSettings({ ...settings, bladeThickness: parseFloat(e.target.value) })} className="w-full border rounded p-1.5 dark:bg-slate-800 dark:border-slate-700" /><span className="ml-2 text-slate-400 text-xs w-8">{settings.units}</span></div></div>
               <div className="grid grid-cols-2 items-center"><label className="text-slate-600 dark:text-slate-400">Espesor Tapacanto</label><div className="flex items-center"><input type="number" step="0.1" value={settings.edgeThickness} onChange={(e) => setSettings({ ...settings, edgeThickness: parseFloat(e.target.value) })} className="w-full border rounded p-1.5 dark:bg-slate-800 dark:border-slate-700" /><span className="ml-2 text-slate-400 text-xs w-8">{settings.units}</span></div></div>
               <div className="grid grid-cols-2 items-center"><label className="text-slate-600 dark:text-slate-400">Margen de Tablero</label><div className="flex items-center"><input type="number" step="0.1" value={settings.stockMargin} onChange={(e) => setSettings({ ...settings, stockMargin: parseFloat(e.target.value) })} className="w-full border rounded p-1.5 dark:bg-slate-800 dark:border-slate-700" /><span className="ml-2 text-slate-400 text-xs w-8">{settings.units}</span></div></div>

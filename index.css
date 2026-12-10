@@ -2,6 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
+#print-summary-sheet {
+  display: none;
+}
+
 /* Estilos personalizados de Scrollbar (Pro Look) */
 ::-webkit-scrollbar {
   width: 8px;
@@ -23,7 +27,8 @@
 
 /* Estilos de Impresión */
 @media print {
-  @page { margin: 1cm; size: auto; }
+  @page { margin: 10mm; size: landscape; }
+  @page cut-summary { margin: 8mm; size: A4 portrait; }
 
   html, body, #root {
     height: auto !important;
@@ -45,49 +50,205 @@
     overflow: visible !important;
   }
 
-  /* Visualizador ocupa todo el ancho */
-  #visualizer-container {
+  .visualizer-root,
+  .visualizer-print-content {
     display: block !important;
-    flex-direction: column !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .visualizer-print-content {
+    padding: 0 !important;
+  }
+
+  #root > div {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+  }
+
+  #root > div > .flex-1 {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+  }
+
+  /* Visualizador ocupa todo el ancho imprimible */
+  #visualizer-viewport {
+    display: block !important;
     width: 100% !important;
     height: auto !important;
     overflow: visible !important;
-    gap: 0 !important;
   }
 
-  #visualizer-container svg {
+  #print-boards {
+    display: block !important;
     width: 100% !important;
     height: auto !important;
-    max-height: none !important;
+    overflow: visible !important;
   }
 
-  /* Cada board con salto de pagina */
-  #visualizer-container > div {
-    page-break-inside: avoid;
+  #print-summary-sheet {
+    display: none !important;
+  }
+
+  #print-boards svg {
+    width: 100% !important;
+    height: auto !important;
+    max-height: 145mm !important;
+  }
+
+  /* Una placa por hoja, sin cortar entre páginas. */
+  #print-boards > .print-board {
+    display: block !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: page;
     page-break-after: always;
-    margin: 0 auto 2cm;
+    margin: 0 auto !important;
     width: 100% !important;
     max-width: 100% !important;
-  }
-  #visualizer-container > div:last-child {
-    page-break-after: avoid;
-  }
-
-  /* Modo solo resumen */
-  body.print-summary #visualizer-container > div > div:first-child {
-    display: none !important;
-  }
-  body.print-summary #visualizer-container .flex-1 {
-    display: none !important;
-  }
-  body.print-summary #visualizer-container > div > div:nth-child(2) > div:last-child {
-    width: 100% !important;
-    max-width: 100% !important;
-    flex: none !important;
-  }
-  body.print-summary #visualizer-container > div {
-    border: none !important;
     padding: 0 !important;
     box-shadow: none !important;
+  }
+  #print-boards > .print-board:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .print-board > div:last-child {
+    display: flex !important;
+    flex-direction: row !important;
+    gap: 8mm !important;
+  }
+
+  .print-board-diagram {
+    display: block !important;
+    min-width: 0 !important;
+    flex: 1 1 auto !important;
+  }
+
+  .print-board-summary {
+    display: block !important;
+    width: 48mm !important;
+    flex: 0 0 48mm !important;
+  }
+
+  /* Lista de cortes: una hoja compacta con todas las placas. */
+  body.print-summary #print-boards {
+    display: none !important;
+  }
+
+  body.print-summary #print-summary-sheet {
+    display: block !important;
+    page: cut-summary;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+    color: #0f172a !important;
+    font-family: Arial, sans-serif !important;
+  }
+
+  .cut-list-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 3mm;
+    margin-bottom: 3mm;
+  }
+
+  .cut-list-brand {
+    color: #475569 !important;
+    font-size: 7pt;
+    font-weight: 700;
+    letter-spacing: 1px;
+    margin: 0 0 1mm;
+  }
+
+  .cut-list-header h1 {
+    color: #0f172a !important;
+    font-size: 20pt;
+    line-height: 1;
+    margin: 0;
+  }
+
+  .cut-list-date {
+    color: #475569 !important;
+    font-size: 9pt;
+    margin: 0;
+  }
+
+  .cut-list-meta {
+    display: flex;
+    gap: 8mm;
+    border-bottom: 1px solid #cbd5e1;
+    padding: 2mm 0 3mm;
+    margin-bottom: 3mm;
+    font-size: 9pt;
+  }
+
+  .cut-list-warning {
+    color: #991b1b !important;
+    background: #fee2e2 !important;
+    border: 1px solid #fca5a5;
+    padding: 2mm;
+    margin-bottom: 3mm;
+    font-size: 8pt;
+  }
+
+  .cut-list-columns {
+    display: block;
+    width: 100%;
+  }
+
+  .cut-list-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    line-height: 1.15;
+  }
+
+  .cut-list-table th {
+    color: #334155 !important;
+    background: #e2e8f0 !important;
+    font-size: 0.95em;
+    font-weight: 700;
+    text-align: left;
+    padding: 1mm;
+    border-bottom: 1px solid #94a3b8;
+  }
+
+  .cut-list-table td {
+    color: #0f172a !important;
+    font-size: 1em;
+    padding: 0.65mm 1mm;
+    border-bottom: 1px solid #e2e8f0;
+    overflow-wrap: anywhere;
+  }
+
+  .cut-list-table th:first-child,
+  .cut-list-quantity {
+    width: 20mm;
+    text-align: center !important;
+  }
+
+  .cut-list-table th:nth-child(2) {
+    width: 45mm;
+  }
+
+  .cut-list-dimension {
+    font-family: monospace;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .cut-list-footer {
+    color: #475569 !important;
+    border-top: 1px solid #cbd5e1;
+    margin-top: 3mm;
+    padding-top: 2mm;
+    font-size: 7pt;
   }
 }
